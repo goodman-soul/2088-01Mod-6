@@ -1,4 +1,10 @@
 # solo-manager GitHub sync ignores
+# C build outputs
+pingpong
+*.o
+*.a
+*.dSYM/
+
 node_modules/
 vendor/
 dist/

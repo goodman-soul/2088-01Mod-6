@@ -7,6 +7,7 @@
 #include <string.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 static volatile sig_atomic_t parent_from_c1 = 0;
@@ -14,6 +15,7 @@ static volatile sig_atomic_t parent_from_c2 = 0;
 static volatile sig_atomic_t child1_turn = 0;
 static volatile sig_atomic_t child2_turn = 0;
 static volatile sig_atomic_t stop_flag = 0;
+static int g_delay_ms = 0;
 
 static void on_parent_from_c1(int signo) {
     (void)signo;
@@ -58,6 +60,20 @@ static void wait_for_flag(volatile sig_atomic_t *flag) {
     }
 }
 
+static void delay_turn(void) {
+    if (g_delay_ms <= 0) return;
+    struct timespec req;
+    req.tv_sec = g_delay_ms / 1000;
+    req.tv_nsec = (long)(g_delay_ms % 1000) * 1000000L;
+    while (!stop_flag) {
+        struct timespec rem;
+        if (nanosleep(&req, &rem) == 0) break;
+        if (errno != EINTR) break;
+        if (stop_flag) break;
+        req = rem;
+    }
+}
+
 static void write_int(int fd, int value) {
     ssize_t n = write(fd, &value, sizeof(value));
     if (n != (ssize_t)sizeof(value)) {
@@ -97,6 +113,9 @@ static void child_loop(const char *name, int read_fd, int write_fd, int max_valu
         fprintf(stdout, "[%s] 接收并+1 -> %d\n", name, value);
         fflush(stdout);
 
+        delay_turn();
+        if (stop_flag) break;
+
         write_int(write_fd, value);
         kill(parent_pid, notify_sig);
     }
@@ -110,6 +129,15 @@ int main(void) {
         fprintf(stderr, "输入无效，需要整数。\n");
         return EXIT_FAILURE;
     }
+
+    int delay_ms;
+    fprintf(stdout, "请输入回合间隔(毫秒，0=无延迟)：");
+    fflush(stdout);
+    if (scanf("%d", &delay_ms) != 1 || delay_ms < 0) {
+        fprintf(stderr, "输入无效，需要非负整数。\n");
+        return EXIT_FAILURE;
+    }
+    g_delay_ms = delay_ms;
 
     int pipefd[2];
     if (pipe(pipefd) == -1) {
@@ -196,6 +224,9 @@ int main(void) {
         value += 1;
         fprintf(stdout, "[父进程] 接收并+1 -> %d\n", value);
         fflush(stdout);
+
+        delay_turn();
+        if (stop_flag) break;
 
         if (value > max_value) {
             running = 0;
